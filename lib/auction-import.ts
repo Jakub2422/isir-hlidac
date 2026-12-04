@@ -112,6 +112,8 @@ export async function drazbyExekutori():Promise<Listing[]>{
   const title=decode(m[2]),url=safeLink(m[1],base),date=decode(m[3]);if(!property.test(title)||!url)continue;
   out.push({source:'dražby-exekutoři',title,url,date,published:'',price:'',location:title,msk:region.test(title),status:'Připravovaná dražba'});
  }
+ // An unexpected empty result can mean that the remote HTML changed; never report it as a successful crawl.
+ if(!out.length)throw Error('dražby-exekutoři: nelze potvrdit strukturu katalogu nebo prázdný výsledek');
  return unique(out);
 }
 
