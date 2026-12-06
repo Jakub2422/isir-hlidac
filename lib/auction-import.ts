@@ -75,7 +75,30 @@ export async function portalDrazeb(msk:boolean):Promise<Listing[]>{
 export async function portalElektronickych(msk:boolean):Promise<Listing[]>{const base='https://www.portal-elektronickych-drazeb.cz'+(msk?'/kraj-moravskoslezsky/':'/drazby/');const {body}=await get(base);const a:Listing[]=[];for(const m of body.matchAll(/<div class="drazba-home">[\s\S]{0,700}?<div class="drazba-title"><a href="([^"]+)">([\s\S]*?)<\/a>/gi)){const title=decode(m[2]),url=safeLink(m[1],base);a.push({source:'Portál elektronických dražeb',title,url,date:'',published:'',price:'',location:title,msk:msk||region.test(title),status:'Zveřejněno na portálu'})}return unique(a)}
 export async function drazbyProst():Promise<Listing[]>{const base='https://www.drazbyprost.cz/';const {body}=await get(base);const a:Listing[]=[];for(const m of body.matchAll(/<h2[^>]*><a href="(\/\d+-[^" ]+)"[^>]*>([\s\S]*?)<\/a><\/h2>/gi)){const title=decode(m[2]),url=safeLink(m[1],base);if(!property.test(title))continue;a.push({source:'DražbyProst',title,url,date:'',published:'',price:'',location:title,msk:region.test(title),status:'Zveřejněno na portálu'})}return unique(a)}
 export async function elektronickeDrazby():Promise<Listing[]>{const base='https://www.elektronickedrazby.cz/';const {body}=await get(base);const a:Listing[]=[];for(const m of body.matchAll(/<div class='a-holder' data-href='(\/view\/\d+)'[\s\S]{0,850}?<h4><strong>([\s\S]*?)<\/strong><\/h4>/gi)){const title=decode(m[2]),url=safeLink(m[1],base);if(!property.test(title))continue;a.push({source:'Elektronické dražby',title,url,date:'',published:'',price:'',location:title,msk:region.test(title),status:'Zveřejněno na portálu'})}return unique(a)}
-export async function uzsvm(msk:boolean):Promise<Listing[]>{const response=await fetch('https://www.nabidkamajetku.gov.cz/api/Property/AuctionList',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({ListType:'all',Page:1,PageSize:msk?100:65,Order:'PublishedFrom',OrderDesc:'true',CategoryId:0,LocalityId:msk?'r0008':0}),signal:AbortSignal.timeout(18000)});if(!response.ok)throw Error('ÚZSVM HTTP '+response.status);const raw=await response.text();if(raw.length>4_000_000)throw Error('Příliš velká odpověď');const data=JSON.parse(raw) as {Auctions:Array<{Id:number;Name:string;CategoryName:string;DistrictName?:string;Price?:string;StartDate?:string;UpdatedDate?:string;StatusName?:string}>};if(!Array.isArray(data.Auctions))throw Error('Neplatná odpověď ÚZSVM');const districts=['Ostrava-město','Karviná','Frýdek-Místek','Opava','Nový Jičín','Bruntál'];return data.Auctions.filter(x=>/pozem|stavb|byt|dům|nemovit|garáž|jednotk|budov/i.test(x.CategoryName||'')).map(x=>({source:'ÚZSVM – aukce majetku',title:x.Name,url:`https://www.nabidkamajetku.gov.cz/Home/AuctionDetail/${x.Id}`,date:x.StartDate||'',published:x.UpdatedDate||'',price:x.Price?`${x.Price} Kč`:'',location:x.DistrictName||'',msk:districts.includes(x.DistrictName||''),status:x.StatusName||'Aktuální nabídka'}))}
+export async function uzsvm(msk:boolean):Promise<Listing[]>{
+ const endpoint='https://www.nabidkamajetku.gov.cz/api/Property/AuctionList';
+ const pageSize=100,maxPages=25;
+ const districts=['Ostrava-město','Karviná','Frýdek-Místek','Opava','Nový Jičín','Bruntál'];
+ const out:Listing[]=[];
+ const seen=new Set<number>();
+ for(let page=1;page<=maxPages;page++){
+  const response=await fetch(endpoint,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({ListType:'all',Page:page,PageSize:pageSize,Order:'PublishedFrom',OrderDesc:'true',CategoryId:0,LocalityId:msk?'r0008':0}),signal:AbortSignal.timeout(18000)});
+  if(!response.ok)throw Error('ÚZSVM HTTP '+response.status+' na stránce '+page);
+  const raw=await response.text();
+  if(raw.length>4_000_000)throw Error('Příliš velká odpověď ÚZSVM');
+  const data=JSON.parse(raw) as {Auctions?:Array<{Id:number;Name:string;CategoryName:string;DistrictName?:string;Price?:string;StartDate?:string;UpdatedDate?:string;StatusName?:string}>};
+  if(!data||!Array.isArray(data.Auctions))throw Error('Neplatná odpověď ÚZSVM na stránce '+page);
+  if(data.Auctions.length>pageSize)throw Error('ÚZSVM: překročen počet položek na stránce '+page);
+  for(const x of data.Auctions){
+   if(!Number.isSafeInteger(x.Id)||seen.has(x.Id))throw Error('ÚZSVM: neplatné nebo opakované ID na stránce '+page);
+   seen.add(x.Id);
+   if(!/pozem|stavb|byt|dům|nemovit|garáž|jednotk|budov/i.test(x.CategoryName||''))continue;
+   out.push({source:'ÚZSVM – aukce majetku',title:x.Name,url:`https://www.nabidkamajetku.gov.cz/Home/AuctionDetail/${x.Id}`,date:x.StartDate||'',published:x.UpdatedDate||'',price:x.Price?`${x.Price} Kč`:'',location:x.DistrictName||'',msk:districts.includes(x.DistrictName||''),status:x.StatusName||'Aktuální nabídka'});
+  }
+  if(data.Auctions.length<pageSize)return out;
+ }
+ throw Error('ÚZSVM: dosažen limit stránek; katalog může být neúplný');
+}
 export async function insolvencniZamery():Promise<Listing[]>{const base='https://www.portaldrazeb.cz/insolvencni-zamery';const {body}=await get(base,4_000_000);const encoded=/data-intentions="([^"]+)"/.exec(body)?.[1];if(!encoded)throw Error('Seznam záměrů není dostupný');const records=JSON.parse(decode(encoded)) as Array<{title:string;hash:string;status:string;publishedAt:string;monetizationTo?:string;minimumPrice?:number;item:{category?:string;location?:{county?:{name?:string};city?:{name?:string}}}}>;if(!Array.isArray(records))throw Error('Neplatný seznam záměrů');return records.filter(x=>x.item?.category?.startsWith('Nemovitosti')&&x.status!=='finished').map(x=>({source:'Insolvenční záměry',title:x.title,url:safeLink('/insolvencni-zamer/'+x.hash,base),date:x.monetizationTo||'',published:x.publishedAt||'',price:x.minimumPrice?`${x.minimumPrice.toLocaleString('cs-CZ')} Kč`:'',location:x.item.location?.city?.name||x.title,msk:x.item.location?.county?.name==='Moravskoslezský kraj'||region.test(x.title),status:'Záměr ke zpeněžení'}))}
 export async function exdrazby(msk:boolean):Promise<Listing[]>{
  const pageSize=100,maxPages=25;
