@@ -15,7 +15,7 @@ export async function runScheduledSync(config, fetcher=fetch, report=console.log
  try{body=await response.json();}catch{throw new Error(`Auction collector returned invalid JSON (HTTP ${response.status})`);}
  const result={path,startedAt,finishedAt:new Date().toISOString(),status:response.status,skipped:body.busy===true||body.skipped===true,complete:body.complete===true,fetched:body.fetched??null,created:body.persistence?.created??null,failedSources:Array.isArray(body.sources)?body.sources.filter(s=>!s.ok).map(s=>s.name):[],alertsPending:body.alerts?.pending===true};
  report(JSON.stringify(result));
- if(!response.ok||response.status===207||result.skipped||!result.complete||body.persistence?.failed>0||body.crawlTracking?.failed>0||body.mirror?.failed>0||body.alerts?.failed===true||result.alertsPending)throw new Error(`Auction sync incomplete (HTTP ${response.status}, complete=${result.complete}, failed sources=${result.failedSources.join(',')||'none'})`);
+ if(!response.ok||response.status===207||result.skipped||!result.complete||result.failedSources.length>0||body.persistence?.failed>0||body.crawlTracking?.failed>0||body.mirror?.failed>0||body.alerts?.failed===true||result.alertsPending)throw new Error(`Auction sync incomplete (HTTP ${response.status}, complete=${result.complete}, failed sources=${result.failedSources.join(',')||'none'})`);
  return [result];
 }
 if(process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href){
