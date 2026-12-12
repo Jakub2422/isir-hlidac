@@ -128,14 +128,71 @@ export async function spravaZeleznic():Promise<Listing[]>{
  const now=new Date().toLocaleDateString('sv-SE',{timeZone:'Europe/Prague'});
  return result.data.filter(x=>x.paymentType==='Sell'&&!!x.publishFrom&&x.publishFrom.slice(0,10)<=now&&(!x.publishTo||x.publishTo.slice(0,10)>=now)).map(x=>({source:'Správa železnic – prodej',title:x.name,url:`https://www.spravazeleznic.cz/nemovitosti/inzerat?id=${x.id}`,date:x.publishTo||'',published:x.publishFrom||'',price:x.showPrice&&x.price?`${x.price.toLocaleString('cs-CZ')} Kč`:'',location:x.address||'',msk:x.region==='Moravskoslezský kraj',status:x.offerType==='ETender'?'Elektronická aukce':'Výběrové řízení'}));
 }
-export async function drazbyExekutori():Promise<Listing[]>{
- const base='https://www.drazby-exekutori.cz/nove-drazby.aspx';const {body}=await get(base);
- const out:Listing[]=[];
- for(const m of body.matchAll(/<table\b[^>]*class="tblDrazbaMala"[\s\S]*?<a href="(\/DR\d+\/[^" ]+\/?)"[^>]*class="linkDrazbaMala"[\s\S]*?<h3>([\s\S]*?)<\/h3>[\s\S]*?<span id="zacatekDrazby">([^<]*)<\/span>[\s\S]*?<\/table>/gi)){
-  const title=decode(m[2]),url=safeLink(m[1],base),date=decode(m[3]);if(!property.test(title)||!url)continue;
-  out.push({source:'dražby-exekutoři',title,url,date,published:'',price:'',location:title,msk:region.test(title),status:'Připravovaná dražba'});
+const exekutoriBase='https://www.drazby-exekutori.cz/';
+
+function htmlAttribute(tag:string,name:string){return new RegExp('(?:^|\\s)'+name+'\\s*=\\s*(?:"([^"]*)"|\\x27([^\\x27]*)\\x27)','i').exec(tag)?.slice(1).find(x=>x!==undefined)||''}
+
+const pragueAuctionClock=new Intl.DateTimeFormat('sv-SE',{timeZone:'Europe/Prague',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23'});
+function exekutoriDate(label:string){
+ const m=/^(\d{1,2})\.(\d{1,2})\.(\d{4})\s+(\d{1,2}):(\d{2})$/.exec(label);
+ if(!m)return '';
+ const [,day,month,year,hour,minute]=m;
+ const pad=(v:string)=>v.padStart(2,'0');
+ const local=year+'-'+pad(month)+'-'+pad(day)+' '+pad(hour)+':'+minute;
+ const wall=Date.parse(local.replace(' ','T')+':00Z');
+ if(!Number.isFinite(wall))return '';
+ const matches=[1,2].map(offset=>new Date(wall-offset*3_600_000)).filter(date=>pragueAuctionClock.format(date)===local);
+ return matches.length===1?matches[0].toISOString():'';
+}
+
+export function parseDrazbyExekutori(body:string){
+ const pager=/stránka\s+(\d+)\s+z\s+(\d+)/iu.exec(body);
+ const cards=[...body.matchAll(/<table\b[^>]*\bclass=["']tblDrazbaMala["'][^>]*>([\s\S]*?)<\/table>/gi)];
+ if(!pager||!cards.length)throw Error('dražby-exekutoři: nelze potvrdit strukturu katalogu');
+ const page=Number(pager[1]),pages=Number(pager[2]);
+ if(page<1||page>pages)throw Error('dražby-exekutoři: neplatné stránkování');
+ const items:Listing[]=[],ids:string[]=[];
+ for(const [,card] of cards){
+  const anchor=[...card.matchAll(/<a\b[^>]*>/gi)].find(([tag])=>htmlAttribute(tag,'class').split(/\s+/).includes('linkDrazbaMala'))?.[0]||'';
+  const href=htmlAttribute(anchor,'href'),id=/^\/(DR\d+)\/[^/]+\/?$/i.exec(href)?.[1]?.toUpperCase();
+  const title=decode(/<h3\b[^>]*>([\s\S]*?)<\/h3>/i.exec(card)?.[1]||'');
+  if(!id||!title||ids.includes(id))throw Error('dražby-exekutoři: neplatná nebo opakovaná karta');
+  ids.push(id);
+  if(!property.test(title)&&!/\bRD\b/i.test(title))continue;
+  const time=/<(?:span|time)\b[^>]*\bid=["']zacatekDrazby["'][^>]*>([\s\S]*?)<\/(?:span|time)>/i.exec(card);
+  const label=decode((time?card.slice(0,time.index):'').split(/<p\b[^>]*>/i).at(-1)||'');
+  const statusText=decode(/<span\b[^>]*class=["']spanUcZakazana["'][^>]*>([\s\S]*?)<\/span>/i.exec(card)?.[1]||'');
+  const status=/zrušen/i.test(statusText)?'Zrušená dražba':/odročen|odložen/i.test(statusText)?'Odročená dražba':/ukončen/i.test(label)?'Ukončená dražba':/probíhá|právě/i.test(label)?'Probíhající dražba':'Připravovaná dražba';
+  const price=decode(/nejnižší podání\s*(?:&nbsp;\s*)?<strong\b[^>]*>([\s\S]*?)<\/strong>/i.exec(card)?.[1]||'');
+  items.push({source:'dražby-exekutoři',title,url:safeLink(href,exekutoriBase),date:exekutoriDate(decode(time?.[1]||'')),published:'',price,location:title,msk:region.test(title),status});
  }
- return unique(out);
+ return {items,ids,page,pages};
+}
+
+export async function drazbyExekutori():Promise<Listing[]>{
+ const {body,res}=await get(exekutoriBase);
+ const first=parseDrazbyExekutori(body);
+ if(first.page!==1)throw Error('dražby-exekutoři: neočekávaná úvodní stránka');
+ if(first.pages===1)return first.items;
+ // Use the site's ordinary public page-size control rather than reading only
+ // the first 10 items from the separate "newly added" view.
+ const controls=[...body.matchAll(/<a\b[^>]*>\s*100\s*<\/a>/gi)];
+ const target=controls.map(([tag])=>/^javascript:__doPostBack\('([\w$]+)',''\)$/i.exec(decode(htmlAttribute(tag,'href')))?.[1]).find(x=>x?.endsWith('$lbPocetPolozek3'));
+ if(!target)throw Error('dražby-exekutoři: chybí ovládání velikosti stránky');
+ const form=new URLSearchParams({__EVENTTARGET:target,__EVENTARGUMENT:''});
+ for(const [tag] of body.matchAll(/<input\b[^>]*>/gi)){
+  const name=htmlAttribute(tag,'name');
+  if(/^__(?:VIEWSTATE(?:\d+|FIELDCOUNT|GENERATOR)?|EVENTVALIDATION)$/.test(name))form.set(name,decode(htmlAttribute(tag,'value')));
+ }
+ if(!form.get('__VIEWSTATE')||!form.get('__EVENTVALIDATION'))throw Error('dražby-exekutoři: chybí stav veřejného formuláře');
+ const cookie=res.headers.getSetCookie().map(x=>x.split(';')[0]).join('; ');
+ const response=await fetch(exekutoriBase,{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded',...(cookie?{Cookie:cookie}:{})},body:form,signal:AbortSignal.timeout(18000)});
+ if(!response.ok)throw Error('dražby-exekutoři HTTP '+response.status);
+ const nextBody=await response.text();
+ if(nextBody.length>2_500_000)throw Error('dražby-exekutoři: příliš velká odpověď');
+ const expanded=parseDrazbyExekutori(nextBody);
+ if(expanded.page!==1||expanded.pages!==1||expanded.ids.length<first.ids.length||!first.ids.every(id=>expanded.ids.includes(id)))throw Error('dražby-exekutoři: nelze potvrdit úplný katalog');
+ return expanded.items;
 }
 
 /** Insolvency administrators' own marketplace: property sale tenders (not necessarily auctions). */
