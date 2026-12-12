@@ -1,13 +1,14 @@
-name: Scheduled data collection
+name: Scheduled auction collection
 on:
   workflow_dispatch:
-# Hourly production updates use the existing authorized ChatGPT Site task.
-# Keep GitHub dispatch available for a future configured deployment; do not
-# enable a second schedule before credentials and private Site access pass E2E.
+# Production scheduling remains disabled until Work verifies authenticated
+# connectivity to the deployed collector endpoint and correct persistence.
+# After verification, enable a single hourly server-side schedule here,
+# and retire the ChatGPT scheduler to avoid duplicate writes.
 permissions:
   contents: read
 concurrency:
-  group: isir-production-data-collection
+  group: isir-production-auction-collection
   cancel-in-progress: false
 jobs:
   sync:
@@ -18,9 +19,8 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22.13.0
-      - name: Collect auctions and insolvency events
+      - name: Collect auctions only (ISIR paused)
         env:
           SYNC_BASE_URL: ${{ vars.SYNC_BASE_URL }}
           COLLECTOR_SECRET: ${{ secrets.COLLECTOR_SECRET }}
-          SYNC_SECRET: ${{ secrets.SYNC_SECRET }}
         run: node scripts/scheduled-sync.mjs
