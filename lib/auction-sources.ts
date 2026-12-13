@@ -11,7 +11,7 @@ export const auctionSources:AuctionSource[]=[
  {name:'ISIR – původní spisy',url:'https://isir.justice.cz/isir/common/index.do',category:'Insolvence',note:'Rejstřík spisů, nikoli katalog aktuálních dražeb'},
  {name:'OKdražby',live:true,url:'https://okdrazby.cz/',category:'Dražební portály'},
  {name:'exdrazby',live:true,url:'https://www.exdrazby.cz/',category:'Dražební portály',note:'Připravované dražby nemovitostí'},
- {name:'dražby-exekutoři',live:true,url:'https://www.drazby-exekutori.cz/nove-drazby.aspx',category:'Dražební portály',note:'První stránka nových dražeb'},
+ {name:'dražby-exekutoři',live:true,url:'https://www.drazby-exekutori.cz/nove-drazby.aspx',category:'Dražební portály',note:'Aktuální katalog (do 100 položek)'},
  {name:'Portál elektronických dražeb',live:true,url:'https://www.portal-elektronickych-drazeb.cz/drazby/',category:'Dražební portály'},
  {name:'Prokonzulta',live:true,url:'https://www.prokonzulta.cz/nabidky',category:'Dražební portály'},
  {name:'DražbyProst',live:true,url:'https://www.drazbyprost.cz/',category:'Dražební portály'},
