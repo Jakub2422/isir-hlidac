@@ -123,6 +123,7 @@ export async function exdrazby(msk:boolean):Promise<Listing[]>{
 export async function spravaZeleznic():Promise<Listing[]>{
  const base='https://iframe.ipp.spravazeleznic.cz/prodeje-pronajmy/api/iframe/advertisements';
  const {body}=await get(base+'?PaymentType=Sell&pageSize=100',4_000_000);
+ if(/<title>\s*Request Rejected\s*<\/title>/i.test(body))throw Error('Správa železnic: server odmítl požadavek (HTTP 200, Request Rejected)');
  const result=JSON.parse(body) as {data:Array<{id:number;name:string;address?:string;region?:string;paymentType?:string;offerType?:string;publishFrom?:string;publishTo?:string;price?:number;showPrice?:boolean}>};
  if(!Array.isArray(result.data))throw Error('Neplatná odpověď Správy železnic');
  const now=new Date().toLocaleDateString('sv-SE',{timeZone:'Europe/Prague'});
@@ -164,7 +165,9 @@ export function parseDrazbyExekutori(body:string){
   const statusText=decode(/<span\b[^>]*class=["']spanUcZakazana["'][^>]*>([\s\S]*?)<\/span>/i.exec(card)?.[1]||'');
   const status=/zrušen/i.test(statusText)?'Zrušená dražba':/odročen|odložen/i.test(statusText)?'Odročená dražba':/ukončen/i.test(label)?'Ukončená dražba':/probíhá|právě/i.test(label)?'Probíhající dražba':'Připravovaná dražba';
   const price=decode(/nejnižší podání\s*(?:&nbsp;\s*)?<strong\b[^>]*>([\s\S]*?)<\/strong>/i.exec(card)?.[1]||'');
-  items.push({source:'dražby-exekutoři',title,url:safeLink(href,exekutoriBase),date:exekutoriDate(decode(time?.[1]||'')),published:'',price,location:title,msk:region.test(title),status});
+  // The portal lists the municipality in a declined form without a district.
+  const heraltice=/(?:^|[^\p{L}])velk(?:é\s+heraltice|ých\s+heraltic(?:ích)?|ými\s+heralticemi|ým\s+heralticím)(?!\p{L})/iu.test(title);
+  items.push({source:'dražby-exekutoři',title,url:safeLink(href,exekutoriBase),date:exekutoriDate(decode(time?.[1]||'')),published:'',price,location:heraltice?'Velké Heraltice, okres Opava':title,...(heraltice?{municipality:'Velké Heraltice',district:'Opava',region:'Moravskoslezský kraj'}:{}),msk:heraltice||region.test(title),status});
  }
  return {items,ids,page,pages};
 }
